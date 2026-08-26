@@ -1,0 +1,9 @@
+-- DropForeignKey
+ALTER TABLE "Game" DROP CONSTRAINT "Game_userId_fkey";
+
+-- AlterTable
+ALTER TABLE "Game" ADD COLUMN     "penaltyTime" DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+ADD COLUMN     "wrongAttempts" INTEGER NOT NULL DEFAULT 0;
+
+-- AddForeignKey
+ALTER TABLE "Game" ADD CONSTRAINT "Game_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;

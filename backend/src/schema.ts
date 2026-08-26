@@ -1,26 +1,29 @@
 import { createSchema } from 'graphql-yoga';
-import { GraphQLContext } from './context';
-import { hashPassword, comparePassword, generateToken } from './utils/auth';
+import { PrismaClient } from '@prisma/client';
+import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
 
-const typeDefs = /* GraphQL */ `
+const JWT_SECRET = process.env.JWT_SECRET || 'supersecretkey';
+
+export interface GraphQLContext {
+  prisma: PrismaClient;
+  userId: string | null;
+}
+
+export const typeDefs = /* GraphQL */ `
   type User {
     id: ID!
     username: String!
     email: String!
-    createdAt: String!
-  }
-
-  type AuthPayload {
-    token: String!
-    user: User!
   }
 
   type Game {
     id: ID!
     score: Float!
     accuracy: Float!
+    wrongAttempts: Int!
+    penaltyTime: Float!
     createdAt: String!
-    user: User!
   }
 
   type LeaderboardEntry {
@@ -29,138 +32,145 @@ const typeDefs = /* GraphQL */ `
     bestScore: Float!
   }
 
+  type AuthPayload {
+    token: String!
+    user: User!
+  }
+
   type Query {
     me: User
     leaderboard(limit: Int): [LeaderboardEntry!]!
     userBestScore: Float
+    userGames: [Game!]!
   }
 
   type Mutation {
     signup(username: String!, email: String!, password: String!): AuthPayload!
     login(email: String!, password: String!): AuthPayload!
-    saveGame(score: Float!, accuracy: Float!): Game!
+    saveGame(score: Float!, accuracy: Float!, wrongAttempts: Int!, penaltyTime: Float!): Game!
   }
 `;
 
-const resolvers = {
+export const resolvers = {
   Query: {
     me: async (_: any, __: any, ctx: GraphQLContext) => {
       if (!ctx.userId) return null;
       return ctx.prisma.user.findUnique({ where: { id: ctx.userId } });
     },
-
     leaderboard: async (_: any, args: { limit?: number }, ctx: GraphQLContext) => {
-  const take = args.limit || 10;
-  
-  // Fetch users with their top game scores
-  const usersWithGames = await ctx.prisma.user.findMany({
-    where: {
-      games: {
-        some: {},
-      },
-    },
-    select: {
-      id: true,
-      username: true,
-      games: {
-        orderBy: {
-          score: 'asc',
+      const limit = args.limit || 5;
+      const users = await ctx.prisma.user.findMany({
+        include: {
+          games: {
+            orderBy: { score: 'asc' },
+            take: 1,
+          },
         },
-        take: 1,
-        select: {
-          score: true,
-        },
-      },
+      });
+
+      return users
+        .filter((user) => user.games.length > 0)
+        .map((user) => ({
+          id: user.id,
+          username: user.username,
+          bestScore: user.games[0].score,
+        }))
+        .sort((a, b) => a.bestScore - b.bestScore)
+        .slice(0, limit);
     },
-  });
-
-  const formatted = usersWithGames.map((user) => ({
-    id: user.id,
-    username: user.username,
-    bestScore: user.games[0]?.score || 0,
-  }));
-
-  return formatted
-    .sort((a, b) => a.bestScore - b.bestScore)
-    .slice(0, take);
-},
 
     userBestScore: async (_: any, __: any, ctx: GraphQLContext) => {
       if (!ctx.userId) return null;
+
       const bestGame = await ctx.prisma.game.findFirst({
         where: { userId: ctx.userId },
         orderBy: { score: 'asc' },
       });
+
       return bestGame ? bestGame.score : null;
+    },
+
+    userGames: async (_: any, __: any, ctx: GraphQLContext) => {
+      if (!ctx.userId) {
+        throw new Error('Unauthorized');
+      }
+
+      const games = await ctx.prisma.game.findMany({
+        where: { userId: ctx.userId },
+        orderBy: { createdAt: 'desc' },
+        take: 10,
+      });
+
+      return games.map((g) => ({
+        ...g,
+        createdAt: g.createdAt.toISOString(),
+      }));
     },
   },
 
   Mutation: {
     signup: async (_: any, args: { username: string; email: string; password: string }, ctx: GraphQLContext) => {
-      const { username, email, password } = args;
-
-      if (!username || !email || !password) {
-        throw new Error('All fields are required.');
-      }
-      if (password.length < 6) {
-        throw new Error('Password must be at least 6 characters long.');
+      const existingUser = await ctx.prisma.user.findUnique({ where: { email: args.email } });
+      if (existingUser) {
+        throw new Error('Email already registered');
       }
 
-      const existing = await ctx.prisma.user.findFirst({
-        where: { OR: [{ email }, { username }] },
-      });
-
-      if (existing) {
-        throw new Error('Username or email already in use.');
-      }
-
-      const hashedPassword = await hashPassword(password);
+      const hashedPassword = await bcrypt.hash(args.password, 10);
       const user = await ctx.prisma.user.create({
-        data: { username, email, password: hashedPassword },
+        data: {
+          username: args.username,
+          email: args.email,
+          password: hashedPassword,
+        },
       });
 
-      const token = generateToken(user.id);
+      const token = jwt.sign({ userId: user.id }, JWT_SECRET);
       return { token, user };
     },
 
     login: async (_: any, args: { email: string; password: string }, ctx: GraphQLContext) => {
-      const { email, password } = args;
-      const user = await ctx.prisma.user.findUnique({ where: { email } });
-
+      const user = await ctx.prisma.user.findUnique({ where: { email: args.email } });
       if (!user) {
-        throw new Error('Invalid email or password.');
+        throw new Error('Invalid email or password');
       }
 
-      const valid = await comparePassword(password, user.password);
+      const valid = await bcrypt.compare(args.password, user.password);
       if (!valid) {
-        throw new Error('Invalid email or password.');
+        throw new Error('Invalid email or password');
       }
 
-      const token = generateToken(user.id);
+      const token = jwt.sign({ userId: user.id }, JWT_SECRET);
       return { token, user };
     },
 
-    saveGame: async (_: any, args: { score: number; accuracy: number }, ctx: GraphQLContext) => {
-      if (!ctx.userId) {
-        throw new Error('Unauthorized: Please login to save your score.');
-      }
+    saveGame: async (
+  _: any,
+  args: { score: number; accuracy: number; wrongAttempts: number; penaltyTime: number },
+  ctx: GraphQLContext
+) => {
+  if (!ctx.userId) {
+    throw new Error('Unauthorized');
+  }
 
-      if (args.score <= 0) {
-        throw new Error('Invalid game score.');
-      }
-
-      return ctx.prisma.game.create({
-        data: {
-          score: args.score,
-          accuracy: args.accuracy,
-          userId: ctx.userId,
-        },
-        include: { user: true },
-      });
+  const game = await ctx.prisma.game.create({
+    data: {
+      userId: ctx.userId,
+      score: args.score,
+      accuracy: args.accuracy,
+      wrongAttempts: args.wrongAttempts,
+      penaltyTime: args.penaltyTime,
     },
+  });
+
+  return {
+    ...game,
+    createdAt: game.createdAt.toISOString(),
+  };
+},
   },
 };
 
+// Export the executable schema instance expected by index.ts
 export const schema = createSchema({
   typeDefs,
   resolvers,

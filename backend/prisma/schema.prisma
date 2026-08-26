@@ -17,10 +17,12 @@ model User {
 }
 
 model Game {
-  id        String   @id @default(uuid())
-  score     Float    // Total time in seconds (including penalties)
-  accuracy  Float    // Accuracy percentage
-  createdAt DateTime @default(now())
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id                String   @id @default(uuid())
+  score             Float
+  accuracy          Float
+  wrongAttempts     Int      @default(0)
+  penaltyTime       Float    @default(0.0)
+  userId            String
+  user              User     @relation(fields: [userId], references: [id])
+  createdAt         DateTime @default(now())
 }
