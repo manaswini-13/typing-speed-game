@@ -4,7 +4,7 @@ import confetti from 'canvas-confetti';
 import { Trophy, RotateCcw, AlertCircle, Award, UserCheck, LogOut } from 'lucide-react';
 import { fetchGraphQL } from './lib/graphql';
 
-// Create persistent audio instances outside component to prevent re-creation on render
+// Audio instances
 const KEY_SOUND = typeof window !== 'undefined' ? new Audio('/audio/key.wav') : null;
 const ERROR_SOUND = typeof window !== 'undefined' ? new Audio('/audio/error.m4a') : null;
 const DING_SOUND = typeof window !== 'undefined' ? new Audio('/audio/ding.mp3') : null;
@@ -13,12 +13,12 @@ const playAudio = (audio: HTMLAudioElement | null) => {
   if (!audio) return;
   try {
     audio.currentTime = 0;
-    audio.play().catch(() => {});
+    audio.play().catch((err) => console.warn('Audio play error:', err));
   } catch {}
 };
 
 export default function App() {
-  // Pass immediate error sound trigger directly into the hook
+  // Pass playAudio(ERROR_SOUND) into custom hook
   const {
     targetSequence,
     currentIndex,
@@ -46,6 +46,7 @@ export default function App() {
   const [passInput, setPassInput] = useState('');
   const [authError, setAuthError] = useState('');
 
+  // Fetch Global Leaderboard directly from Database
   const loadLeaderboard = async () => {
     try {
       const data = await fetchGraphQL(`
@@ -56,26 +57,80 @@ export default function App() {
           }
         }
       `);
-      setLeaderboard(data.leaderboard);
+      if (data && data.leaderboard) {
+        setLeaderboard(data.leaderboard);
+      }
     } catch (e) {
       console.error(e);
     }
   };
 
+  // Fetch active user's high score directly from PostgreSQL
+  const fetchUserBestScore = async (authToken: string) => {
+    try {
+      const data = await fetchGraphQL(
+        `
+        query {
+          userBestScore
+        }
+      `,
+        {},
+        authToken
+      );
+      if (data && data.userBestScore !== null && data.userBestScore !== undefined) {
+        setBestScore(data.userBestScore);
+      } else {
+        setBestScore(null);
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  // Unlock browser audio context on first user click/keypress
   useEffect(() => {
-    const localBest = localStorage.getItem('localBestScore');
-    if (localBest) setBestScore(parseFloat(localBest));
-    loadLeaderboard();
+    const unlockAudio = () => {
+      [KEY_SOUND, ERROR_SOUND, DING_SOUND].forEach((sound) => {
+        if (sound) {
+          sound.muted = true;
+          sound.play().then(() => {
+            sound.pause();
+            sound.currentTime = 0;
+            sound.muted = false;
+          }).catch(() => {});
+        }
+      });
+      window.removeEventListener('keydown', unlockAudio);
+      window.removeEventListener('click', unlockAudio);
+    };
+
+    window.addEventListener('keydown', unlockAudio);
+    window.addEventListener('click', unlockAudio);
+
+    return () => {
+      window.removeEventListener('keydown', unlockAudio);
+      window.removeEventListener('click', unlockAudio);
+    };
   }, []);
+
+  // Sync state on mount or when token changes
+  useEffect(() => {
+    loadLeaderboard();
+    if (token) {
+      fetchUserBestScore(token);
+    } else {
+      setBestScore(null);
+    }
+  }, [token]);
 
   // Handle Game Completion
   useEffect(() => {
     if (status === 'FINISHED') {
       playAudio(DING_SOUND);
-      const currentBest = bestScore;
-      if (currentBest === null || totalScore <= currentBest) {
+
+      const isRecord = bestScore === null || totalScore <= bestScore;
+      if (isRecord) {
         setBestScore(totalScore);
-        localStorage.setItem('localBestScore', totalScore.toString());
         setIsNewBest(true);
         confetti({ particleCount: 100, spread: 70, origin: { y: 0.6 } });
       } else {
@@ -93,12 +148,14 @@ export default function App() {
         `,
           { score: totalScore, accuracy },
           token
-        ).then(() => loadLeaderboard());
+        ).then(() => {
+          fetchUserBestScore(token);
+          loadLeaderboard();
+        });
       }
     }
-  }, [status, totalScore, bestScore, accuracy, token]);
+  }, [status, totalScore, accuracy, token]);
 
-  // Key handler wrapper for playing correct key audio instantly
   const onKeyDownWrapped = (e: React.KeyboardEvent<HTMLInputElement>) => {
     const active = document.activeElement;
     if (active && active !== inputRef.current && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) {
@@ -106,9 +163,12 @@ export default function App() {
     }
 
     const key = e.key.toUpperCase();
-    if (key.length === 1 && key >= 'A' && key <= 'Z') {
-      if (key === targetSequence[currentIndex]) {
+    if (key.length === 1 && key >= 'A' && key <= 'Z' && status === 'PLAYING') {
+      const expectedChar = targetSequence[currentIndex];
+      if (key === expectedChar) {
         playAudio(KEY_SOUND);
+      } else {
+        playAudio(ERROR_SOUND);
       }
     }
     handleKeyDown(e);
@@ -128,10 +188,13 @@ export default function App() {
             }
           }
         `);
-        setToken(data.login.token);
-        setUsername(data.login.user.username);
-        localStorage.setItem('token', data.login.token);
-        localStorage.setItem('username', data.login.user.username);
+        const authToken = data.login.token;
+        const authUser = data.login.user.username;
+        setToken(authToken);
+        setUsername(authUser);
+        localStorage.setItem('token', authToken);
+        localStorage.setItem('username', authUser);
+        await fetchUserBestScore(authToken);
       } else {
         data = await fetchGraphQL(`
           mutation {
@@ -141,11 +204,15 @@ export default function App() {
             }
           }
         `);
-        setToken(data.signup.token);
-        setUsername(data.signup.user.username);
-        localStorage.setItem('token', data.signup.token);
-        localStorage.setItem('username', data.signup.user.username);
+        const authToken = data.signup.token;
+        const authUser = data.signup.user.username;
+        setToken(authToken);
+        setUsername(authUser);
+        localStorage.setItem('token', authToken);
+        localStorage.setItem('username', authUser);
+        setBestScore(null);
       }
+      await loadLeaderboard();
     } catch (err: any) {
       setAuthError(err.message);
     }
@@ -154,8 +221,10 @@ export default function App() {
   const handleLogout = () => {
     setToken(null);
     setUsername(null);
+    setBestScore(null);
     localStorage.removeItem('token');
     localStorage.removeItem('username');
+    localStorage.removeItem('localBestScore');
   };
 
   return (

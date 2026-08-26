@@ -50,30 +50,40 @@ const resolvers = {
     },
 
     leaderboard: async (_: any, args: { limit?: number }, ctx: GraphQLContext) => {
-      const take = args.limit || 10;
-      const usersWithBestGames = await ctx.prisma.user.findMany({
-        where: { games: { some: {} } },
-        select: {
-          id: true,
-          username: true,
-          games: {
-            orderBy: { score: 'asc' },
-            take: 1,
-            select: { score: true },
-          },
-        },
-      });
-
-      const formatted = usersWithBestGames.map((u) => ({
-        id: u.id,
-        username: u.username,
-        bestScore: u.games[0]?.score || 0,
-      }));
-
-      return formatted
-        .sort((a, b) => a.bestScore - b.bestScore)
-        .slice(0, take);
+  const take = args.limit || 10;
+  
+  // Fetch users with their top game scores
+  const usersWithGames = await ctx.prisma.user.findMany({
+    where: {
+      games: {
+        some: {},
+      },
     },
+    select: {
+      id: true,
+      username: true,
+      games: {
+        orderBy: {
+          score: 'asc',
+        },
+        take: 1,
+        select: {
+          score: true,
+        },
+      },
+    },
+  });
+
+  const formatted = usersWithGames.map((user) => ({
+    id: user.id,
+    username: user.username,
+    bestScore: user.games[0]?.score || 0,
+  }));
+
+  return formatted
+    .sort((a, b) => a.bestScore - b.bestScore)
+    .slice(0, take);
+},
 
     userBestScore: async (_: any, __: any, ctx: GraphQLContext) => {
       if (!ctx.userId) return null;

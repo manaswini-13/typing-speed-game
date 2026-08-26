@@ -1,5 +1,8 @@
 FROM node:20-alpine
 
+# Install OpenSSL and libc dependencies required by Prisma engine
+RUN apk add --no-cache openssl libc6-compat
+
 WORKDIR /app
 
 # Copy dependency files
@@ -9,10 +12,10 @@ COPY prisma ./prisma/
 # Install dependencies
 RUN npm install
 
-# Copy application source
+# Copy remaining application source code
 COPY . .
 
-# Generate Prisma Client
+# Generate Prisma Client binaries for Alpine
 RUN npx prisma generate
 
 EXPOSE 4000
