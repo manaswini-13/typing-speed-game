@@ -1,23 +1,25 @@
-const GRAPHQL_URL = 'http://localhost:4000/graphql';
-
-export async function fetchGraphQL(query: string, variables = {}, token?: string | null) {
+export async function fetchGraphQL(query: string, variables = {}, token: string | null = null) {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
 
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
+  // If a token is provided (or stored in localStorage), attach it as a Bearer token
+  const authToken = token || localStorage.getItem('token');
+  if (authToken) {
+    headers['Authorization'] = `Bearer ${authToken}`;
   }
 
-  const response = await fetch(GRAPHQL_URL, {
+  const response = await fetch('http://localhost:4000/graphql', {
     method: 'POST',
     headers,
     body: JSON.stringify({ query, variables }),
   });
 
-  const result = await response.json();
-  if (result.errors) {
-    throw new Error(result.errors[0].message);
+  const json = await response.json();
+  if (json.errors) {
+    console.error('GraphQL Error:', json.errors);
+    throw new Error(json.errors[0].message);
   }
-  return result.data;
+
+  return json.data;
 }

@@ -1,70 +1,166 @@
-# Typing Speed Game — Full Stack Application
+# Full-Stack Typing Speed Game
 
-A clean, production-minded full-stack application built for testing typing speed across 20 randomly generated characters. Built with React, TypeScript, GraphQL Yoga, Prisma, and PostgreSQL.
-
----
-
-## 🚀 Features
-
-### Frontend (Client)
-- **Real-Time Input Listener:** Tracks global keyboard inputs with hidden input auto-focus maintenance.
-- **Game Mechanics:** 
-  - Starts timer at `0.0s` upon pressing the first key.
-  - Generates 20 random uppercase alphabets (`[A-Z]`).
-  - Progress tracker showing real-time completion status (e.g., `10 / 20`).
-  - **0.5-second penalty** automatically added for every incorrect key press.
-  - Visual flash/bounce error feedback on miskeys.
-- **Score Persistence & Local Tracking:**
-  - Persists personal best scores locally in `localStorage`.
-  - Compares completed games with previous best score to display **Success / New Personal Best** or **Try Again**.
-- **User Authentication UI:** Registration and Login forms to persist scores to the backend database.
-- **Global Leaderboard:** Live fetching and display of top scores across registered users.
-
-### Backend (GraphQL API & Database)
-- **GraphQL Yoga API:** Built using Bun/Node.js, TypeScript, and GraphQL Yoga.
-- **Database ORM:** Managed via **Prisma ORM** with PostgreSQL.
-- **Authentication:** Secure user signup and login with hashed passwords (`bcryptjs`) and JSON Web Tokens (`JWT`).
-- **Data Persistence:** Records completed game scores, accuracy percentages, and user relationships.
-- **Error Handling:** Meaningful GraphQL error responses for validation, unique constraints, and unauthorized access.
-- **Automated Integration Testing:** Integration testing setup covering authentication and database mutations.
+A responsive, real-time Typing Speed Game built to evaluate user typing accuracy, speed, and penalties. Built with a modern TypeScript stack, containerized with Docker, and exposed via a GraphQL API with PostgreSQL persistence.
 
 ---
 
-## 🛠️ Tech Stack
+## Tech Stack
 
-| Layer | Technology |
-| :--- | :--- |
-| **Frontend** | React, TypeScript, Vite, Tailwind CSS, Lucide React, Canvas Confetti |
-| **Backend API** | Bun / Node.js, TypeScript, GraphQL Yoga |
-| **ORM & DB** | Prisma ORM, PostgreSQL (Hosted via Neon / Docker) |
-| **Auth & Utilities** | JWT (`jsonwebtoken`), `bcryptjs` |
+* **Frontend**: React, Vite, TypeScript, Tailwind CSS, Lucide React, Canvas Confetti
+* **Backend**: Node.js / Bun, GraphQL Yoga, Prisma ORM, TypeScript
+* **Database**: PostgreSQL
+* **Containerization**: Docker Compose
 
 ---
 
-## 📁 Repository Structure
+## Features
 
-```text
+* **Real-time Gameplay**: 20 randomly generated alphabets with a 0-second live timer.
+* **Accuracy & Penalty Calculations**: Tracks correct character keypresses and applies a **+0.5s penalty** for every incorrect attempt.
+* **Persistent Authentication**: User Registration & Login using JWT authentication and Bcrypt password hashing.
+* **Game Metrics History**: Stores and fetches previous scores, accuracy percentages, wrong attempt counts, and penalty times.
+* **Global Leaderboard**: Displays top player rankings sorted by completion time.
+* **User Isolation**: Secure GraphQL context ensures users only access their personal attempt history.
+
+---
+
+## Project Structure
+
 typing-speed-game/
-├── docker-compose.yml        # PostgreSQL service definition
-├── README.md                 # Project documentation
-├── backend/                  # GraphQL API & Prisma ORM
+├── backend/
 │   ├── prisma/
-│   │   ├── schema.prisma     # Database schema definition
-│   │   └── migrations/       # SQL migrations
+│   │   ├── migrations/
+│   │   └── schema.prisma
 │   ├── src/
-│   │   ├── index.ts          # Server entrypoint & Bun setup
-│   │   ├── schema.ts         # GraphQL typeDefs & resolvers
-│   │   ├── context.ts        # GraphQL context & auth decoder
-│   │   └── utils/
-│   │       └── auth.ts       # Password hashing & JWT helpers
-│   ├── tests/
-│   │   └── game.test.ts      # Automated integration tests
+│   │   ├── db.ts
+│   │   ├── index.ts
+│   │   └── schema.ts
+│   ├── Dockerfile
 │   └── package.json
-└── frontend/                 # React + Vite application
-    ├── src/
-    │   ├── App.tsx           # Main application dashboard
-    │   ├── hooks/
-    │   │   └── useTypingGame.ts # Custom typing engine hook
-    │   └── lib/
-    │       └── graphql.ts    # Lightweight GraphQL fetch client
-    └── package.json
+├── frontend/
+│   ├── src/
+│   │   ├── components/
+│   │   ├── hooks/
+│   │   ├── App.tsx
+│   │   └── graphql.ts
+│   ├── Dockerfile
+│   └── package.json
+├── docker-compose.yml
+├── .env.example
+└── README.md
+
+---
+
+## Getting Started
+
+### Prerequisites
+* Docker Desktop installed and running on your system.
+* Node.js (v18+) if running tests or development scripts outside Docker.
+
+---
+
+### Step 1: Environment Setup
+
+Clone the repository and set up your environment variables:
+
+    cp .env.example .env
+
+Ensure your `.env` contains the default values:
+
+    POSTGRES_USER=postgres
+    POSTGRES_PASSWORD=postgres
+    POSTGRES_DB=typing_game
+    DATABASE_URL="postgresql://postgres:postgres@db:5432/typing_game?schema=public"
+    JWT_SECRET="supersecretkey"
+    PORT=4000
+
+---
+
+### Step 2: Run with Docker Compose
+
+Start all services (PostgreSQL database, Backend GraphQL server, and Frontend Vite app):
+
+    docker compose up -d --build
+
+---
+
+### Step 3: Run Database Migrations
+
+Apply the Prisma schema migrations to initialize your PostgreSQL tables inside the container:
+
+    docker compose exec backend npx prisma migrate dev --name init
+
+---
+
+### Step 4: Access the Application
+
+* **Frontend App**: Open http://localhost:5173 in your browser.
+* **GraphQL Yoga Playground**: Open http://localhost:4000/graphql to test queries and mutations live.
+
+---
+
+## GraphQL API Schema
+
+### Core Queries & Mutations
+
+    type User {
+      id: ID!
+      username: String!
+      email: String!
+    }
+
+    type Game {
+      id: ID!
+      score: Float!
+      accuracy: Float!
+      wrongAttempts: Int!
+      penaltyTime: Float!
+      createdAt: String!
+    }
+
+    type LeaderboardEntry {
+      id: ID!
+      username: String!
+      bestScore: Float!
+    }
+
+    type AuthPayload {
+      token: String!
+      user: User!
+    }
+
+    type Query {
+      me: User
+      leaderboard(limit: Int): [LeaderboardEntry!]!
+      userBestScore: Float
+      userGames: [Game!]!
+    }
+
+    type Mutation {
+      signup(username: String!, email: String!, password: String!): AuthPayload!
+      login(email: String!, password: String!): AuthPayload!
+      saveGame(score: Float!, accuracy: Float!, wrongAttempts: Int!, penaltyTime: Float!): Game!
+    }
+
+---
+
+## Running Tests
+
+To run the unit test suites covering character validation, penalty additions, and game hook logic:
+
+    # Backend Tests
+    cd backend
+    npm run test
+
+    # Frontend Tests
+    cd frontend
+    npm run test
+
+---
+
+## Key Architectural & Technical Decisions
+
+* **GraphQL Yoga & Prisma**: Chosen for schema-first clarity, auto-generated TypeScript database types, and simple JWT context integration.
+* **Penalty Logic Design**: Applied server-side and client-side penalty timing (+0.5s per error) directly into total completion time calculations to ensure score integrity across network payloads.
+* **Focus Trap Component**: Handled keyboard events via an auto-focusing hidden input field combined with window event listeners, ensuring smooth typing without UI displacement.
+* **Multi-Container Docker Architecture**: Separated the database and backend services using Docker Compose to achieve production parity and clean environment reproducible builds.
